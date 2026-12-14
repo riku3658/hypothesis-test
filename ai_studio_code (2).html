@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>出現回数表＆ヒストグラム作成ツール（自動範囲対応）</title>
+<style>
+  body { font-family: "Helvetica Neue", Arial, "Hiragino Kaku Gothic ProN", "Meiryo", sans-serif; background: #f5f7fa; color: #333; margin: 0; padding: 20px; }
+  .container { max-width: 1140px; margin: 0 auto; background: #fff; padding: 24px; border-radius: 10px; box-shadow: 0 2px 10px rgba(0,0,0,0.08); }
+  h1 { font-size: 1.35rem; margin-top: 0; border-bottom: 2px solid #3b82f6; padding-bottom: 8px; }
+  .grid { display: grid; grid-template-columns: 320px 1fr; gap: 24px; margin-top: 16px; }
+  @media (max-width: 850px) { .grid { grid-template-columns: 1fr; } }
+  textarea { width: 100%; height: 200px; box-sizing: border-box; padding: 10px; font-family: monospace; font-size: 14px; border: 1px solid #cbd5e1; border-radius: 6px; resize: vertical; }
+  .btn-group { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+  button { padding: 8px 12px; border: none; border-radius: 6px; cursor: pointer; font-size: 13px; font-weight: bold; transition: 0.2s; }
+  .btn-primary { background: #3b82f6; color: #fff; }
+  .btn-primary:hover { background: #2563eb; }
+  .btn-danger { background: #fee2e2; color: #b91c1c; }
+  .btn-danger:hover { background: #fecaca; }
+  .btn-secondary { background: #e2e8f0; color: #334155; }
+  .btn-secondary:hover { background: #cbd5e1; }
+  .stats { display: flex; flex-wrap: wrap; gap: 14px; background: #f8fafc; padding: 12px 14px; border-radius: 6px; border: 1px solid #e2e8f0; margin-bottom: 16px; font-size: 13px; }
+  .stat-item span { font-weight: bold; color: #1e40af; font-size: 15px; }
+  .warn { color: #b91c1c; font-size: 12px; margin-top: 4px; min-height: 18px; }
+  .controls { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 10px; background: #f8fafc; padding: 10px 12px; border-radius: 6px; border: 1px solid #e2e8f0; font-size: 13px; }
+  .control-group { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  select { padding: 5px 8px; border-radius: 4px; border: 1px solid #cbd5e1; font-size: 13px; }
+  canvas { width: 100%; height: auto; border: 1px solid #e2e8f0; border-radius: 6px; background: #fff; display: block; }
+  .hover-info { font-size: 13px; color: #475569; height: 20px; margin-top: 6px; font-weight: bold; }
+  .table-wrap { max-height: 360px; overflow-y: auto; border: 1px solid #e2e8f0; border-radius: 6px; margin-top: 8px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { padding: 6px 10px; border-bottom: 1px solid #e2e8f0; text-align: right; }
+  th { background: #f1f5f9; position: sticky; top: 0; z-index: 1; }
+  th:first-child, td:first-child { text-align: center; font-weight: bold; }
+  .bar-cell { width: 42%; text-align: left !important; }
+  .mini-bar { height: 12px; background: #60a5fa; border-radius: 2px; display: inline-block; vertical-align: middle; }
+</style>
+</head>
+<body>
+<div class="container">
+  <h1>出現回数表 ＆ ヒストグラム作成ツール（範囲自動調整）</h1>
+  <div class="grid">
+    <div>
+      <label for="dataInput"><strong>データ入力</strong>（Excelからコピーして貼り付け）</label>
+      <div class="btn-group">
+        <button class="btn-danger" onclick="clearAndFocus()">クリアして貼り付け準備</button>
+        <button class="btn-primary" onclick="generateCoinSample()">テスト：コイン100回×100セット</button>
+      </div>
+      <textarea id="dataInput" placeholder="Excelで100セット分の数値をコピー（Ctrl+C）し、ここをクリックして貼り付け（Ctrl+V）してください"></textarea>
+      <div id="warnMsg" class="warn"></div>
+
+      <div style="margin-top: 14px; display: flex; justify-content: space-between; align-items: center;">
+        <strong>出現回数表</strong>
+        <button class="btn-secondary" onclick="downloadCSV()">CSV保存</button>
+      </div>
+      <div style="margin: 6px 0;">
+        <select id="tableMode" onchange="updateAll()" style="width: 100%;">
+          <option value="range" selected>データの範囲のみ表示（最小値〜最大値）</option>
+          <option value="nonzero">出現した値のみ表示（0回を除外）</option>
+          <option value="all">0〜100すべて表示</option>
+        </select>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>値</th><th>回数</th><th>割合</th><th class="bar-cell">分布</th></tr>
+          </thead>
+          <tbody id="freqTableBody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div>
+      <div class="stats">
+        <div class="stat-item">セット数: <span id="stCount">0</span></div>
+        <div class="stat-item">平均: <span id="stMean">-</span></div>
+        <div class="stat-item">標準偏差: <span id="stStd">-</span></div>
+        <div class="stat-item">中央値: <span id="stMedian">-</span></div>
+        <div class="stat-item">最頻値: <span id="stMode">-</span></div>
+        <div class="stat-item">最小〜最大: <span id="stMinMax">-</span></div>
+      </div>
+
+      <div class="controls">
+        <div class="control-group">
+          <label><strong>表示範囲：</strong>
+            <select id="rangeMode" onchange="updateAll()">
+              <option value="auto" selected>データの範囲に合わせる（自動）</option>
+              <option value="full">0〜100全体を表示</option>
+            </select>
+          </label>
+          <label><strong>階級幅：</strong>
+            <select id="binSize" onchange="updateAll()">
+              <option value="1" selected>1刻み（各整数ごと）</option>
+              <option value="2">2刻み</option>
+              <option value="5">5刻み</option>
+              <option value="10">10刻み</option>
+            </select>
+          </label>
+        </div>
+        <button class="btn-secondary" onclick="downloadPNG()">グラフ画像を保存 (PNG)</button>
+      </div>
+
+      <canvas id="histCanvas" width="840" height="420"></canvas>
+      <div class="hover-info" id="hoverInfo">グラフにカーソルを合わせると値と回数を表示します</div>
+    </div>
+  </div>
+</div>
+
+<script>
+const inputEl = document.getElementById('dataInput');
+const canvas = document.getElementById('histCanvas');
+const ctx = canvas.getContext('2d');
+let currentBins = [];
+let counts = new Array(101).fill(0);
+let validValues = [];
+let minVal = 0;
+let maxVal = 100;
+
+inputEl.addEventListener('input', updateAll);
+
+function generateCoinSample() {
+  const arr = [];
+  for (let s = 0; s < 100; s++) {
+    let heads = 0;
+    for (let c = 0; c < 100; c++) {
+      if (Math.random() < 0.5) heads++;
+    }
+    arr.push(heads);
+  }
+  inputEl.value = arr.join('\n');
+  updateAll();
+}
+
+function clearAndFocus() {
+  inputEl.value = '';
+  updateAll();
+  inputEl.focus();
+}
+
+function updateAll() {
+  const raw = inputEl.value.replace(/[０-９]/g, s => String.fromCharCode(s.charCodeAt(0) - 0xFEE0));
+  const tokens = raw.split(/[\s,、]+/).filter(t => t.length > 0);
+  counts.fill(0);
+  validValues = [];
+  let ignored = 0;
+
+  for (const t of tokens) {
+    if (/^-?\d+$/.test(t)) {
+      const n = parseInt(t, 10);
+      if (n >= 0 && n <= 100) {
+        counts[n]++;
+        validValues.push(n);
+      } else {
+        ignored++;
+      }
+    } else {
+      ignored++;
+    }
+  }
+
+  document.getElementById('warnMsg').textContent = ignored > 0 ? `※0〜100の整数以外の入力（${ignored}件）を除外しました` : '';
+  updateStats();
+  updateTable();
+  drawHistogram();
+}
+
+function updateStats() {
+  const n = validValues.length;
+  document.getElementById('stCount').textContent = n;
+  if (n === 0) {
+    ['stMean', 'stStd', 'stMedian', 'stMode', 'stMinMax'].forEach(id => document.getElementById(id).textContent = '-');
+    return;
+  }
+  const sorted = [...validValues].sort((a, b) => a - b);
+  minVal = sorted[0];
+  maxVal = sorted[n - 1];
+
+  const sum = validValues.reduce((a, b) => a + b, 0);
+  const meanNum = sum / n;
+  const variance = validValues.reduce((acc, v) => acc + Math.pow(v - meanNum, 2), 0) / n;
+  const std = Math.sqrt(variance).toFixed(2);
+
+  const median = n % 2 === 1 ? sorted[(n - 1) / 2] : ((sorted[n / 2 - 1] + sorted[n / 2]) / 2).toFixed(1);
+  const maxFreq = Math.max(...counts);
+  const modes = [];
+  counts.forEach((c, idx) => { if (c === maxFreq && c > 0) modes.push(idx); });
+  const modeStr = modes.length > 3 ? `${modes.slice(0, 3).join(', ')}... (${maxFreq}回)` : `${modes.join(', ')} (${maxFreq}回)`;
+
+  document.getElementById('stMean').textContent = meanNum.toFixed(2);
+  document.getElementById('stStd').textContent = std;
+  document.getElementById('stMedian').textContent = median;
+  document.getElementById('stMode').textContent = modeStr;
+  document.getElementById('stMinMax').textContent = `${minVal} 〜 ${maxVal}`;
+}
+
+function updateTable() {
+  const tbody = document.getElementById('freqTableBody');
+  const mode = document.getElementById('tableMode').value;
+  const total = validValues.length;
+  const maxC = Math.max(1, ...counts);
+
+  if (total === 0 && mode !== 'all') {
+    tbody.innerHTML = '<tr><td colspan="4" style="text-align:center; color:#64748b;">データがありません</td></tr>';
+    return;
+  }
+
+  const start = (mode === 'range' && total > 0) ? minVal : 0;
+  const end = (mode === 'range' && total > 0) ? maxVal : 100;
+  let html = '';
+
+  for (let i = start; i <= end; i++) {
+    const c = counts[i];
+    if (mode === 'nonzero' && c === 0) continue;
+    const pct = total > 0 ? ((c / total) * 100).toFixed(1) : '0.0';
+    const barW = (c / maxC) * 100;
+    html += `<tr>
+      <td>${i}</td>
+      <td>${c}</td>
+      <td>${pct}%</td>
+      <td class="bar-cell"><div class="mini-bar" style="width:${barW}%"></div></td>
+    </tr>`;
+  }
+  tbody.innerHTML = html;
+}
+
+function buildBins(size, rangeMode) {
+  const allBins = [];
+  if (size === 1) {
+    for (let i = 0; i <= 100; i++) {
+      allBins.push({ start: i, end: i, label: String(i), count: counts[i] });
+    }
+  } else {
+    for (let s = 0; s <= 100 - size; s += size) {
+      const e = (s === 100 - size) ? 100 : s + size - 1;
+      let sum = 0;
+      for (let i = s; i <= e; i++) sum += counts[i];
+      allBins.push({ start: s, end: e, label: `${s}-${e}`, count: sum });
+    }
+  }
+
+  if (rangeMode === 'full') return allBins;
+  if (validValues.length === 0) return [];
+  return allBins.filter(b => b.end >= minVal && b.start <= maxVal);
+}
+
+const pad = { top: 35, right: 25, bottom: 55, left: 50 };
+
+function drawHistogram() {
+  const size = parseInt(document.getElementById('binSize').value, 10);
+  const rangeMode = document.getElementById('rangeMode').value;
+  currentBins = buildBins(size, rangeMode);
+
+  const W = canvas.width;
+  const H = canvas.height;
+  const plotW = W - pad.left - pad.right;
+  const plotH = H - pad.top - pad.bottom;
+
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, W, H);
+
+  if (currentBins.length === 0) {
+    ctx.fillStyle = '#64748b';
+    ctx.font = '16px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('左側の枠にデータを入力するとヒストグラムが表示されます', W / 2, H / 2);
+    return;
+  }
+
+  const maxCount = Math.max(5, ...currentBins.map(b => b.count));
+  const yStep = Math.max(1, Math.ceil(maxCount / 5));
+  const yMax = Math.ceil(maxCount / yStep) * yStep;
+
+  // グリッド＆Y軸ラベル
+  ctx.font = '12px sans-serif';
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+  for (let yVal = 0; yVal <= yMax; yVal += yStep) {
+    const y = pad.top + plotH - (yVal / yMax) * plotH;
+    ctx.strokeStyle = yVal === 0 ? '#64748b' : '#e2e8f0';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(pad.left, y);
+    ctx.lineTo(pad.left + plotW, y);
+    ctx.stroke();
+
+    ctx.fillStyle = '#475569';
+    ctx.fillText(yVal, pad.left - 8, y);
+  }
+
+  // Y軸線
+  ctx.strokeStyle = '#64748b';
+  ctx.beginPath();
+  ctx.moveTo(pad.left, pad.top);
+  ctx.lineTo(pad.left, pad.top + plotH);
+  ctx.stroke();
+
+  // 棒とX軸ラベルの描画
+  const barW = plotW / currentBins.length;
+  const gap = barW > 14 ? 2 : (barW > 5 ? 1 : 0);
+  const minLabelWidth = size === 1 ? 26 : 44;
+  const labelStep = Math.max(1, Math.ceil(minLabelWidth / barW));
+
+  currentBins.forEach((bin, i) => {
+    const barH = (bin.count / yMax) * plotH;
+    const x = pad.left + i * barW;
+    const y = pad.top + plotH - barH;
+    const drawW = Math.max(1, barW - gap);
+
+    ctx.fillStyle = '#3b82f6';
+    ctx.fillRect(x + gap / 2, y, drawW, barH);
+
+    // 棒の上に回数表示（棒が十分太いとき）
+    if (barW >= 18 && bin.count > 0) {
+      ctx.fillStyle = '#1e293b';
+      ctx.font = 'bold 11px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'bottom';
+      ctx.fillText(bin.count, x + barW / 2, y - 4);
+    }
+
+    // X軸ラベル（重ならない間隔で自動間引き）
+    if (i % labelStep === 0 || (currentBins.length <= 15)) {
+      ctx.fillStyle = '#334155';
+      ctx.font = size === 1 ? '12px sans-serif' : '11px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      ctx.fillText(bin.label, x + barW / 2, pad.top + plotH + 8);
+    }
+  });
+
+  // 軸タイトル
+  ctx.fillStyle = '#475569';
+  ctx.font = '12px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'bottom';
+  const rangeText = rangeMode === 'auto' ? `（表示範囲: ${currentBins[0].start}〜${currentBins[currentBins.length - 1].end}）` : '（表示範囲: 0〜100）';
+  ctx.fillText(`表が出た回数 / 値 ${rangeText}`, pad.left + plotW / 2, H - 6);
+}
+
+canvas.addEventListener('mousemove', e => {
+  if (currentBins.length === 0) return;
+  const rect = canvas.getBoundingClientRect();
+  const scaleX = canvas.width / rect.width;
+  const scaleY = canvas.height / rect.height;
+  const mx = (e.clientX - rect.left) * scaleX;
+  const my = (e.clientY - rect.top) * scaleY;
+  const plotW = canvas.width - pad.left - pad.right;
+  const plotH = canvas.height - pad.top - pad.bottom;
+
+  if (mx >= pad.left && mx <= pad.left + plotW && my >= pad.top && my <= pad.top + plotH) {
+    const idx = Math.floor((mx - pad.left) / (plotW / currentBins.length));
+    const bin = currentBins[idx];
+    if (bin) {
+      document.getElementById('hoverInfo').textContent = `値 [${bin.label}] ： ${bin.count} セット`;
+      return;
+    }
+  }
+  document.getElementById('hoverInfo').textContent = 'グラフにカーソルを合わせると値と回数を表示します';
+});
+
+function downloadCSV() {
+  const mode = document.getElementById('tableMode').value;
+  const start = (mode === 'range' && validValues.length > 0) ? minVal : 0;
+  const end = (mode === 'range' && validValues.length > 0) ? maxVal : 100;
+
+  let csv = '\uFEFF値,回数\n';
+  for (let i = start; i <= end; i++) {
+    if (mode === 'nonzero' && counts[i] === 0) continue;
+    csv += `${i},${counts[i]}\n`;
+  }
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'frequency_table.csv';
+  a.click();
+}
+
+function downloadPNG() {
+  const a = document.createElement('a');
+  a.href = canvas.toDataURL('image/png');
+  a.download = 'histogram.png';
+  a.click();
+}
+
+generateCoinSample();
+</script>
+</body>
+</html>
